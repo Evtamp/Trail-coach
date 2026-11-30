@@ -307,6 +307,7 @@ const SESSION_ADVICE = {
   fonda: "Endurance fondamentale, allure facile (tu dois pouvoir parler sans être essoufflé). Séance de fond qui prépare/complète la sortie longue sans ajouter de fatigue excessive.",
   recup: "Footing très facile, voire trot. L'objectif est de faire circuler le sang et d'évacuer les tensions, pas de progresser à cette séance.",
   renfo: "Gainage, chaîne postérieure, mollets et fessiers. Sur une prépa trail, c'est ce qui protège les descentes et retarde la casse musculaire en fin de course.",
+  hometrainer: "Séance d'intensité sur home trainer, à la place du fractionné couru : le cœur travaille fort sans l'impact de la course. Pilote à la sensation (ou à la FC / puissance si tu l'as), en gardant une cadence de pédalage fluide.",
   velo: "Travail cardio sans impact. Utile pour ajouter du volume aérobie sans charger les jambes, surtout en semaine chargée en course.",
   natation: "Récupération active et travail respiratoire, sans aucun impact articulaire.",
   autre: "Activité complémentaire. Notée pour le suivi de charge globale.",
@@ -1392,7 +1393,7 @@ function generatePlan(goal, cal) {
       weekOut.forEach(x => { x.order += 1; });
       weekOut.unshift({
         id: uid(), type: "hometrainer", date: null, order: 0,
-        distance: null, dplus: null, duree: ht.duree, notes: ht.notes,
+        distance: null, dplus: null, duree: ht.duree, notes: "",
         done: false, actual: null, generated: true, phase, variant: rotation,
         weekStart: toISO(weekStart),
       });
@@ -1454,12 +1455,17 @@ const JOURS_NOMS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 
 // Séance d'intensité sur home trainer, à la place du fractionné couru
 const HT_SEANCES = {
-  base:   { duree: 60, notes: "Home trainer : 15' d'échauffement, 5 × 4' en zone 4 (récup 3' souple), 10' de retour au calme. Cadence 90 tr/min et plus." },
-  build:  { duree: 60, notes: "Home trainer : 15' d'échauffement, 4 × 8' au seuil (récup 3' souple), 10' de retour au calme." },
-  peak:   { duree: 70, notes: "Home trainer : 15' d'échauffement, 3 × 12' au seuil (récup 4' souple), 10' de retour au calme." },
-  taper:  { duree: 45, notes: "Home trainer : 15' d'échauffement, 6 × 1' vif (récup 1'), 10' de retour au calme. Garder du jus." },
-  maintien: { duree: 60, notes: "Home trainer : 15' d'échauffement, 5 × 4' en zone 4 (récup 3' souple), 10' de retour au calme." },
+  base:   { duree: 60, titre: "Intervalles VO2 à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
+            series: "5 ×", effort: "4 min en zone 4 (dur mais régulier)", recup: "3 min très souple", retour: "10 min souple" },
+  build:  { duree: 60, titre: "Seuil à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
+            series: "4 ×", effort: "8 min au seuil (soutenu, phrases courtes)", recup: "3 min souple", retour: "10 min souple" },
+  peak:   { duree: 70, titre: "Seuil long à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
+            series: "3 ×", effort: "12 min au seuil (soutenu, phrases courtes)", recup: "4 min souple", retour: "10 min souple" },
+  taper:  { duree: 45, titre: "Rappel d'intensité", echauffement: "15 min progressif",
+            series: "6 ×", effort: "1 min vif, cadence élevée", recup: "1 min souple", retour: "10 min souple — garde du jus" },
 };
+HT_SEANCES.maintien = HT_SEANCES.base;
+HT_SEANCES.recup = HT_SEANCES.base;
 
 // ======================================================================
 // Adaptive adjustment engine
@@ -5009,12 +5015,16 @@ function SessionReport({ s, vma }) {
 }
 
 function SessionDetail({ s, onClose, onSaveNotes, onUpdate, vma, products }) {
-  const [notes, setNotes] = useState(s.notes || "");
+  const [notes, setNotes] = useState(s.type === "hometrainer" && s.generated && /^Home trainer : /.test(s.notes || "") ? "" : (s.notes || ""));
   const [saved, setSaved] = useState(false);
   const [exportMsg, setExportMsg] = useState("");
   if (!s) return null;
   const t = TYPES[s.type];
-  const workout = buildStructuredWorkout(s, vma);
+  const cross = isCross(s.type);
+  const workout = cross ? null : buildStructuredWorkout(s, vma);
+  // Home trainer généré par le plan : déroulé vélo (pas d'allures de course).
+  // Les anciennes séances portaient ce déroulé dans les notes : on les vide.
+  const ht = s.type === "hometrainer" && s.generated ? (HT_SEANCES[s.phase] || HT_SEANCES.base) : null;
   const paceMinKm = s.distance && s.duree ? (s.duree / s.distance) : null;
   const paceStr = paceMinKm ? `${Math.floor(paceMinKm)}:${String(Math.round((paceMinKm % 1) * 60)).padStart(2, "0")} /km` : null;
 
@@ -5026,7 +5036,7 @@ function SessionDetail({ s, onClose, onSaveNotes, onUpdate, vma, products }) {
           {s.date ? fmtDate(s.date) : "jour libre"} {s.phase && `· phase ${PHASE_LABEL[s.phase]}`}
         </p>
 
-        <div className="grid grid-cols-3 gap-2">
+        {!cross && <div className="grid grid-cols-3 gap-2">
           <div className="rounded-lg p-2 text-center" style={{ background: "var(--surface2)" }}>
             <p className="text-lg" style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--text)" }}>{s.distance ?? "—"}</p>
             <p className="text-xs" style={{ color: "var(--green)" }}>km</p>
@@ -5041,7 +5051,13 @@ function SessionDetail({ s, onClose, onSaveNotes, onUpdate, vma, products }) {
             </p>
             <p className="text-xs" style={{ color: "var(--green)" }}>{s.timeLed ? "durée (objectif)" : "durée"}</p>
           </div>
-        </div>
+        </div>}
+        {cross && (
+          <div className="rounded-lg p-2 text-center" style={{ background: "var(--surface2)" }}>
+            <p className="text-lg" style={{ fontFamily: "'JetBrains Mono', monospace", color: "var(--text)" }}>{fmtDuree(s.duree)}</p>
+            <p className="text-xs" style={{ color: "var(--green)" }}>durée{s.actual?.distance ? ` · ${fmtKm(s.actual.distance)} km` : ""}</p>
+          </div>
+        )}
 
         {paceStr && (
           <p className="text-xs text-center" style={{ color: "var(--blue)", fontFamily: "'JetBrains Mono', monospace" }}>
@@ -5055,6 +5071,28 @@ function SessionDetail({ s, onClose, onSaveNotes, onUpdate, vma, products }) {
         </div>
 
         {s.type === "renfo" && <RenfoSeance s={s} onUpdate={onUpdate} />}
+
+        {ht && (
+          <div className="rounded-lg p-3 space-y-3" style={{ background: "var(--surface2)", border: "1px solid var(--border)" }}>
+            <p className="text-sm" style={{ fontFamily: "'Space Grotesk', sans-serif", color: "var(--accent)" }}>{ht.titre} · {fmtDuree(ht.duree)}</p>
+            <div>
+              <p className="text-xs uppercase" style={{ color: "var(--muted)", fontFamily: "'JetBrains Mono', monospace" }}>Échauffement</p>
+              <p className="text-sm" style={{ color: "var(--text)" }}>{ht.echauffement}</p>
+            </div>
+            <div>
+              <p className="text-xs uppercase" style={{ color: "var(--muted)", fontFamily: "'JetBrains Mono', monospace" }}>Corps de séance</p>
+              <p className="text-base" style={{ color: "var(--text)" }}>{ht.series}</p>
+              <div className="mt-1 pl-3 space-y-1" style={{ borderLeft: "2px solid var(--accent)" }}>
+                <p className="text-base" style={{ color: "var(--text)" }}>▸ {ht.effort}</p>
+                <p className="text-sm" style={{ color: "var(--muted2)" }}>▸ récup : {ht.recup}</p>
+              </div>
+            </div>
+            <div>
+              <p className="text-xs uppercase" style={{ color: "var(--muted)", fontFamily: "'JetBrains Mono', monospace" }}>Retour au calme</p>
+              <p className="text-sm" style={{ color: "var(--text)" }}>{ht.retour}</p>
+            </div>
+          </div>
+        )}
 
         {workout && (
           <div className="rounded-lg p-3 space-y-3" style={{ background: "var(--surface2)", border: "1px solid var(--border)" }}>
@@ -5092,7 +5130,7 @@ function SessionDetail({ s, onClose, onSaveNotes, onUpdate, vma, products }) {
           </div>
         )}
 
-        {vma && (
+        {vma && !cross && (
           <div>
             <p className="text-xs uppercase tracking-wider mb-1" style={{ color: "var(--green)", fontFamily: "'JetBrains Mono', monospace" }}>
               Tes allures (VMA {vma} km/h)
@@ -5129,7 +5167,7 @@ function SessionDetail({ s, onClose, onSaveNotes, onUpdate, vma, products }) {
           );
         })()}
 
-        <div>
+        {!cross && <div>
           <p className="text-xs uppercase tracking-wider mb-2" style={{ color: "var(--green)", fontFamily: "'JetBrains Mono', monospace" }}>Export</p>
           <div className="flex gap-2">
             <button
@@ -5162,7 +5200,7 @@ function SessionDetail({ s, onClose, onSaveNotes, onUpdate, vma, products }) {
           <p className="text-xs mt-2 leading-relaxed" style={{ color: "var(--muted)" }}>
             Le .fit se copie sur la montre par USB dans le dossier <span style={{ fontFamily: "'JetBrains Mono', monospace" }}>GARMIN/NEWFILES</span> — Garmin Connect ne sait pas importer ce type de fichier depuis le web.
           </p>
-        </div>
+        </div>}
 
         <div>
           <p className="text-xs uppercase tracking-wider mb-1" style={{ color: "var(--green)", fontFamily: "'JetBrains Mono', monospace" }}>Notes</p>
@@ -5289,7 +5327,7 @@ function VolumeExplain({ goal, sessions }) {
 }
 
 // À changer à chaque mise en ligne, pour vérifier que le téléphone a bien la dernière version
-const APP_VERSION = "27 · 30 nov. · home trainer et jours des séances";
+const APP_VERSION = "28 · 30 nov. · déroulé home trainer";
 
 /** Connexion Google : tes données sous ton compte, inaccessibles aux autres. */
 function GoogleAccount() {
