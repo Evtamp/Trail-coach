@@ -955,9 +955,12 @@ function structuredTotals(session, vma) {
  *   daysPerWeek, vma, startVolumeKm, otherSports: [{name, freq}]
  * }
  */
-function buildPhases(totalWeeks) {
+function buildPhases(totalWeeks, raceKm) {
   if (totalWeeks <= 3) return Array(totalWeeks).fill("taper");
-  const taperWeeks = totalWeeks >= 10 ? 3 : 2;
+  // Affûtage : 3 semaines seulement pour un ultra (80 km et plus). Jusqu'à
+  // un trail de 50-60 km, 2 semaines suffisent — une troisième fait perdre
+  // une semaine de travail spécifique.
+  const taperWeeks = totalWeeks >= 10 && (raceKm || 42) >= 80 ? 3 : 2;
 
   // La part consacrée à la base dépend du temps restant : sur un bloc court,
   // l'athlète a forcément déjà construit sa base ailleurs — lui réallouer
@@ -1069,7 +1072,10 @@ function sessionTemplateForDays(daysPerWeek, raceType) {
  */
 function longRunTargets(goal, phases) {
   const raceKm = goal.distanceKm || 42;
-  const peak = Math.min(Math.round(raceKm * 0.34), 36);
+  // En trail, la plus longue sortie de prépa vise ~55 % de la course
+  // (≈ 29 km pour un 53 km) ; sur route, ~34 %. Plafond 36 km dans les deux cas.
+  const ratio = goal.type === "trail" ? 0.55 : 0.34;
+  const peak = Math.min(Math.round(raceKm * ratio), 36);
   // Point de départ = la plus longue sortie déjà réalisée. Sans ça, chaque
   // régénération ramène la progression à 40 % du volume hebdo, bien en
   // dessous de ce que l'athlète encaisse déjà.
@@ -1156,7 +1162,7 @@ function generatePlan(goal, cal) {
   const race = new Date(goal.raceDate);
   const totalWeeks = Math.max(1, Math.ceil((race - isoWeekStart(today)) / (7 * 24 * 60 * 60 * 1000)));
   const isMaintien = goal.mode === "maintien";
-  const phases = isMaintien ? maintienPhases(totalWeeks, goal.recupWeeks) : buildPhases(totalWeeks);
+  const phases = isMaintien ? maintienPhases(totalWeeks, goal.recupWeeks) : buildPhases(totalWeeks, goal.distanceKm);
   const longKmByWeek = isMaintien ? maintienLongues(goal, phases) : longRunTargets(goal, phases);
   const penalty = crossTrainingPenaltyKm(goal.otherSports);
   const minVolume = goal.daysPerWeek * 5;
@@ -5172,7 +5178,7 @@ function VolumeExplain({ goal, sessions }) {
 }
 
 // À changer à chaque mise en ligne, pour vérifier que le téléphone a bien la dernière version
-const APP_VERSION = "25 · 24 nov. · cumuls de l'année";
+const APP_VERSION = "26 · 30 nov. · sorties longues trail";
 
 /** Connexion Google : tes données sous ton compte, inaccessibles aux autres. */
 function GoogleAccount() {
