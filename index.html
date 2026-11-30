@@ -1389,7 +1389,7 @@ function generatePlan(goal, cal) {
     }
 
     if (htSemaine) {
-      const ht = HT_SEANCES[phase] || HT_SEANCES.build;
+      const ht = htSeance(phase, rotation);
       weekOut.forEach(x => { x.order += 1; });
       weekOut.unshift({
         id: uid(), type: "hometrainer", date: null, order: 0,
@@ -1454,18 +1454,50 @@ const JOURS_DEFAUT = { cotes: 0, fractionne: 1, seuil: 0, hometrainer: 1, renfo:
 const JOURS_NOMS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 
 // Séance d'intensité sur home trainer, à la place du fractionné couru
+// Plusieurs séances par phase : on tourne d'une semaine à l'autre (variant)
 const HT_SEANCES = {
-  base:   { duree: 60, titre: "Intervalles VO2 à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
-            series: "5 ×", effort: "4 min en zone 4 (dur mais régulier)", recup: "3 min très souple", retour: "10 min souple" },
-  build:  { duree: 60, titre: "Seuil à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
-            series: "4 ×", effort: "8 min au seuil (soutenu, phrases courtes)", recup: "3 min souple", retour: "10 min souple" },
-  peak:   { duree: 70, titre: "Seuil long à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
-            series: "3 ×", effort: "12 min au seuil (soutenu, phrases courtes)", recup: "4 min souple", retour: "10 min souple" },
-  taper:  { duree: 45, titre: "Rappel d'intensité", echauffement: "15 min progressif",
-            series: "6 ×", effort: "1 min vif, cadence élevée", recup: "1 min souple", retour: "10 min souple — garde du jus" },
+  base: [
+    { duree: 60, titre: "Intervalles VO2 à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "5 ×", effort: "4 min en zone 4 (dur mais régulier)", recup: "3 min très souple", retour: "10 min souple" },
+    { duree: 55, titre: "30/30 à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "2 × 10 ×", effort: "30 s fort / 30 s souple (entre les 2 séries : 5 min souple)", recup: "30 s souple", retour: "10 min souple" },
+    { duree: 60, titre: "Pyramide à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "1-2-3-4-3-2-1 min", effort: "en zone 4, de plus en plus fort sur les courtes", recup: "même durée que l'effort, souple", retour: "10 min souple" },
+    { duree: 60, titre: "Force-vélocité", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "6 ×", effort: "3 min gros braquet, cadence 60-65 tr/min, assis (zone 3)", recup: "2 min souple à 95 tr/min", retour: "10 min souple" },
+  ],
+  build: [
+    { duree: 60, titre: "Seuil à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "4 ×", effort: "8 min au seuil (soutenu, phrases courtes)", recup: "3 min souple", retour: "10 min souple" },
+    { duree: 60, titre: "Intervalles 3 min", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "6 ×", effort: "3 min en zone 4-5", recup: "2 min souple", retour: "10 min souple" },
+    { duree: 65, titre: "Sweet spot", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "2 ×", effort: "15 min juste sous le seuil, cadence 85-90", recup: "5 min souple", retour: "10 min souple" },
+    { duree: 55, titre: "40/20 à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "3 × 8 ×", effort: "40 s fort / 20 s souple (entre les séries : 4 min souple)", recup: "20 s souple", retour: "10 min souple" },
+  ],
+  peak: [
+    { duree: 70, titre: "Seuil long à vélo", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "3 ×", effort: "12 min au seuil (soutenu, phrases courtes)", recup: "4 min souple", retour: "10 min souple" },
+    { duree: 65, titre: "Over-under", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "4 ×", effort: "6 min alternant 1 min au-dessus / 1 min sous le seuil", recup: "3 min souple", retour: "10 min souple" },
+    { duree: 70, titre: "Tempo long", echauffement: "15 min progressif, cadence 85-95 tr/min",
+      series: "1 ×", effort: "35 min en zone 3, régulier, cadence 85-90", recup: "—", retour: "10 min souple" },
+  ],
+  taper: [
+    { duree: 45, titre: "Rappel d'intensité", echauffement: "15 min progressif",
+      series: "6 ×", effort: "1 min vif, cadence élevée", recup: "1 min souple", retour: "10 min souple — garde du jus" },
+    { duree: 40, titre: "Activation", echauffement: "15 min progressif",
+      series: "3 ×", effort: "3 min au seuil", recup: "3 min souple", retour: "10 min souple" },
+  ],
 };
 HT_SEANCES.maintien = HT_SEANCES.base;
 HT_SEANCES.recup = HT_SEANCES.base;
+/** Séance home trainer de la semaine : tourne selon le numéro de semaine. */
+function htSeance(phase, variant) {
+  const l = HT_SEANCES[phase] || HT_SEANCES.base;
+  return l[((variant || 0) % l.length + l.length) % l.length];
+}
 
 // ======================================================================
 // Adaptive adjustment engine
@@ -5024,7 +5056,7 @@ function SessionDetail({ s, onClose, onSaveNotes, onUpdate, vma, products }) {
   const workout = cross ? null : buildStructuredWorkout(s, vma);
   // Home trainer généré par le plan : déroulé vélo (pas d'allures de course).
   // Les anciennes séances portaient ce déroulé dans les notes : on les vide.
-  const ht = s.type === "hometrainer" && s.generated ? (HT_SEANCES[s.phase] || HT_SEANCES.base) : null;
+  const ht = s.type === "hometrainer" && s.generated ? htSeance(s.phase, s.variant) : null;
   const paceMinKm = s.distance && s.duree ? (s.duree / s.distance) : null;
   const paceStr = paceMinKm ? `${Math.floor(paceMinKm)}:${String(Math.round((paceMinKm % 1) * 60)).padStart(2, "0")} /km` : null;
 
@@ -5084,7 +5116,7 @@ function SessionDetail({ s, onClose, onSaveNotes, onUpdate, vma, products }) {
               <p className="text-base" style={{ color: "var(--text)" }}>{ht.series}</p>
               <div className="mt-1 pl-3 space-y-1" style={{ borderLeft: "2px solid var(--accent)" }}>
                 <p className="text-base" style={{ color: "var(--text)" }}>▸ {ht.effort}</p>
-                <p className="text-sm" style={{ color: "var(--muted2)" }}>▸ récup : {ht.recup}</p>
+                {ht.recup !== "—" && <p className="text-sm" style={{ color: "var(--muted2)" }}>▸ récup : {ht.recup}</p>}
               </div>
             </div>
             <div>
@@ -5327,7 +5359,7 @@ function VolumeExplain({ goal, sessions }) {
 }
 
 // À changer à chaque mise en ligne, pour vérifier que le téléphone a bien la dernière version
-const APP_VERSION = "28 · 30 nov. · déroulé home trainer";
+const APP_VERSION = "29 · 30 nov. · home trainer varié";
 
 /** Connexion Google : tes données sous ton compte, inaccessibles aux autres. */
 function GoogleAccount() {
