@@ -1219,7 +1219,12 @@ function generatePlan(goal, cal) {
     // Juste après une récupération post-ultra : pas encore de fractionné
     const firstAfterRecup = isMaintien && weekIdx > 0 && phases[weekIdx - 1] === "recup";
     const template = phase === "recup" ? recupTemplate(goal.daysPerWeek)
-      : sessionTemplateForDays(goal.daysPerWeek, goal.type).map(t => (firstAfterRecup && t === "fractionne" ? "fonda" : t));
+      : sessionTemplateForDays(goal.daysPerWeek, goal.type).map(t => (firstAfterRecup && t === "fractionne" ? "fonda" : t))
+          // Option « fractionné → home trainer » : l'intensité est faite à vélo
+          // (et au basket), le volume de course se répartit sur les autres sorties.
+          .filter(t => !(goal.fractionneHT && t === "fractionne"));
+    const htSemaine = goal.fractionneHT && phase !== "recup" && !firstAfterRecup
+      && sessionTemplateForDays(goal.daysPerWeek, goal.type).includes("fractionne");
     const shareByType = { longue: 0.38, fractionne: 0.16, seuil: 0.18, cotes: 0.2, fonda: 0.16, recup: 0.12 };
 
     // Les séances de qualité ont une distance et une durée dictées par leur
@@ -1382,11 +1387,79 @@ function generatePlan(goal, cal) {
       }
     }
 
+    if (htSemaine) {
+      const ht = HT_SEANCES[phase] || HT_SEANCES.build;
+      weekOut.forEach(x => { x.order += 1; });
+      weekOut.unshift({
+        id: uid(), type: "hometrainer", date: null, order: 0,
+        distance: null, dplus: null, duree: ht.duree, notes: ht.notes,
+        done: false, actual: null, generated: true, phase, variant: rotation,
+        weekStart: toISO(weekStart),
+      });
+    }
+
+    // Renfo hebdo (hors affûtage) et sports annexes prévus au calendrier
+    if (goal.renfo && phase !== "taper") {
+      const rid = renfoPour(phase, toISO(weekStart), false);
+      weekOut.push({
+        id: uid(), type: "renfo", renfoId: rid, date: null, order: weekOut.length,
+        distance: null, dplus: null, duree: (RENFO[rid] || {}).duree || 30, notes: "",
+        done: false, actual: null, generated: true, phase, weekStart: toISO(weekStart),
+      });
+    }
+    if (goal.jours && goal.jours.basket != null && (goal.otherSports || []).some(s => s.name === "Basket")) {
+      weekOut.push({
+        id: uid(), type: "basket", date: null, order: weekOut.length,
+        distance: null, dplus: null, duree: 90, notes: "Basket : il compte comme ta séance d'intensité de la semaine.",
+        done: false, actual: null, generated: true, phase, weekStart: toISO(weekStart),
+      });
+    }
+    placerSemaine(weekOut, goal.jours, weekStart);
+
     weekOut.forEach(x => sessions.push(x));
   });
 
   return sessions;
 }
+
+/**
+ * Place les séances générées sur les jours préférés de l'athlète
+ * (goal.jours = { type: 0..6 }, 0 = lundi). Un type sans jour choisi, ou
+ * présent deux fois dans la semaine, reste « à placer » — sauf la seconde
+ * sortie longue d'un week-end enchaîné, posée le lendemain de la première.
+ */
+function placerSemaine(weekOut, jours, weekStart) {
+  if (!jours) return;
+  const pris = new Set();
+  const at = j => toISO(addDays(weekStart, j));
+  weekOut.forEach(x => {
+    if (x.backToBack) return;
+    const j = jours[x.type];
+    if (j == null || j === "" || pris.has(x.type)) return;
+    x.date = at(Number(j));
+    pris.add(x.type);
+  });
+  const b2b = weekOut.find(x => x.backToBack);
+  const longue = weekOut.find(x => x.type === "longue" && !x.backToBack && x.date);
+  if (b2b && longue) {
+    const j = Math.round((new Date(longue.date) - weekStart) / 86400000);
+    if (j < 6) b2b.date = at(j + 1);
+  }
+}
+
+// Jours proposés par défaut : côtes lundi, home trainer + renfo mardi,
+// basket mercredi, endurance jeudi, sortie longue samedi.
+const JOURS_DEFAUT = { cotes: 0, fractionne: 1, seuil: 0, hometrainer: 1, renfo: 1, basket: 2, fonda: 3, recup: 4, longue: 5 };
+const JOURS_NOMS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
+
+// Séance d'intensité sur home trainer, à la place du fractionné couru
+const HT_SEANCES = {
+  base:   { duree: 60, notes: "Home trainer : 15' d'échauffement, 5 × 4' en zone 4 (récup 3' souple), 10' de retour au calme. Cadence 90 tr/min et plus." },
+  build:  { duree: 60, notes: "Home trainer : 15' d'échauffement, 4 × 8' au seuil (récup 3' souple), 10' de retour au calme." },
+  peak:   { duree: 70, notes: "Home trainer : 15' d'échauffement, 3 × 12' au seuil (récup 4' souple), 10' de retour au calme." },
+  taper:  { duree: 45, notes: "Home trainer : 15' d'échauffement, 6 × 1' vif (récup 1'), 10' de retour au calme. Garder du jus." },
+  maintien: { duree: 60, notes: "Home trainer : 15' d'échauffement, 5 × 4' en zone 4 (récup 3' souple), 10' de retour au calme." },
+};
 
 // ======================================================================
 // Adaptive adjustment engine
@@ -1509,6 +1582,16 @@ function GoalWizard({ initial, onSave, sessions }) {
   const [startLongKm, setStartLongKm] = useState(initial?.startLongKm || "");
   const longue = useMemo(() => longueRecente(sessions || []), [sessions]);
   const [otherSports, setOtherSports] = useState(initial?.otherSports || []);
+  const [fractionneHT, setFractionneHT] = useState(!!initial?.fractionneHT);
+  const [renfo, setRenfo] = useState(!!initial?.renfo);
+  const [jours, setJours] = useState(initial?.jours || { ...JOURS_DEFAUT });
+  const typesSemaine = useMemo(() => {
+    const l = [...new Set(sessionTemplateForDays(daysPerWeek, type))].filter(t => !(fractionneHT && t === "fractionne"));
+    if (fractionneHT) l.unshift("hometrainer");
+    if (renfo) l.push("renfo");
+    if (otherSports.some(s => s.name === "Basket")) l.push("basket");
+    return l;
+  }, [daysPerWeek, type, fractionneHT, renfo, otherSports]);
   const [newSport, setNewSport] = useState(SPORT_OPTIONS[0]);
   const [newFreq, setNewFreq] = useState(1);
   // Mode « maintien de forme » : pas de course, un bloc roulant de N semaines
@@ -1538,7 +1621,8 @@ function GoalWizard({ initial, onSave, sessions }) {
     : raceDate && distanceKm && daysPerWeek && vma && startVolumeKm && (type === "route" || dPlus);
 
   const buildGoal = () => {
-    const base = { type, daysPerWeek, vma: Number(vma), startVolumeKm: Number(startVolumeKm), startLongKm: Number(startLongKm) || 0, otherSports };
+    const base = { type, daysPerWeek, vma: Number(vma), startVolumeKm: Number(startVolumeKm), startLongKm: Number(startLongKm) || 0, otherSports, fractionneHT, renfo,
+      jours: Object.fromEntries(typesSemaine.filter(t => jours[t] != null && jours[t] !== "").map(t => [t, Number(jours[t])])) };
     if (!maintien) return { ...base, mode: "course", raceDate, distanceKm: Number(distanceKm), dPlus: Number(dPlus) || 0 };
     // En maintien, la « distance » de référence est le volume hebdo à tenir
     // et le D+ celui de la semaine : le gradient du plan reste cohérent.
@@ -1678,6 +1762,33 @@ function GoalWizard({ initial, onSave, sessions }) {
             <button onClick={() => removeSport(i)} style={{ color: "var(--muted)" }}>✕</button>
           </div>
         ))}
+      </div>
+
+      <label className="flex items-start gap-2 text-sm cursor-pointer" style={{ color: "var(--muted2)" }}>
+        <input type="checkbox" checked={fractionneHT} onChange={e => setFractionneHT(e.target.checked)} className="mt-1" />
+        <span>Remplacer le fractionné par du home trainer
+          <span className="block text-xs" style={{ color: "var(--muted)" }}>Intervalles à vélo à la place ; le volume de course passe sur les autres sorties.</span>
+        </span>
+      </label>
+      <label className="flex items-start gap-2 text-sm cursor-pointer" style={{ color: "var(--muted2)" }}>
+        <input type="checkbox" checked={renfo} onChange={e => setRenfo(e.target.checked)} className="mt-1" />
+        <span>Ajouter une séance de renfo par semaine</span>
+      </label>
+
+      <div>
+        <label className={labelCls} style={{ color: "var(--muted)" }}>Jour de chaque séance</label>
+        <div className="grid grid-cols-2 gap-2">
+          {typesSemaine.map(t => (
+            <div key={t} className="flex items-center gap-2">
+              <span className="text-xs flex-1" style={{ color: "var(--muted2)" }}>{(TYPES[t] || {}).label || t}</span>
+              <select value={jours[t] ?? ""} onChange={e => setJours(j => ({ ...j, [t]: e.target.value === "" ? "" : Number(e.target.value) }))}
+                className="rounded-lg px-2 py-1 text-sm" style={inputStyle} aria-label={`Jour ${(TYPES[t] || {}).label || t}`}>
+                <option value="">à placer</option>
+                {JOURS_NOMS.map((n, i) => <option key={i} value={i}>{n}</option>)}
+              </select>
+            </div>
+          ))}
+        </div>
       </div>
 
       {!maintien && distanceKm && daysPerWeek && Number(distanceKm) > daysPerWeek * 22 && (
@@ -5178,7 +5289,7 @@ function VolumeExplain({ goal, sessions }) {
 }
 
 // À changer à chaque mise en ligne, pour vérifier que le téléphone a bien la dernière version
-const APP_VERSION = "26 · 30 nov. · sorties longues trail";
+const APP_VERSION = "27 · 30 nov. · home trainer et jours des séances";
 
 /** Connexion Google : tes données sous ton compte, inaccessibles aux autres. */
 function GoogleAccount() {
