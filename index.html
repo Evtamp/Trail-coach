@@ -5327,7 +5327,7 @@ function VolumeExplain({ goal, sessions }) {
 }
 
 // À changer à chaque mise en ligne, pour vérifier que le téléphone a bien la dernière version
-const APP_VERSION = "28 · 30 nov. · déroulé home trainer";
+const APP_VERSION = "30 · 1 janv. · plan partagé pour le bilan du matin";
 
 /** Connexion Google : tes données sous ton compte, inaccessibles aux autres. */
 function GoogleAccount() {
@@ -7319,7 +7319,7 @@ function GarminSetupCard({ onRefresh, state }) {
         {cfg.url && <span className="text-xs" style={{ color: state && state.error ? "var(--accent2)" : "var(--green)" }}>{state && state.error ? "▲ erreur" : "● configuré"}</span>}
       </div>
       <p className="text-xs leading-relaxed" style={{ color: "var(--muted2)" }}>
-        Disponibilité, VFC, sommeil, FC repos, Body Battery, scores d'endurance et de montée, lus depuis l'intégration Garmin Connect de ton Home Assistant.
+        Disponibilité, VFC, sommeil, FC repos, Body Battery, scores d'endurance et de montée, lus depuis l'intégration Garmin Connect de ton Home Assistant. L'appli y envoie aussi ton objectif et tes séances du moment, pour le bilan du matin.
       </p>
       {cfg.url && !open && (
         <div className="flex gap-2">
@@ -8096,6 +8096,24 @@ function App() {
   const stateRef = React.useRef({});
   stateRef.current = { goal, sessions, evaluations, profile, propositions: !goal ? (() => { try { const ap = autoPlan(sessions, profile); return ap && { periode: ap.periode, reference: { kmSemaine: ap.profil.volume, dplusSemaine: ap.profil.dplus, sortiesParSemaine: ap.profil.jours }, semaines: ap.semaines.map(w => ({ semaine: w.weekStart, phase: w.phase, detail: w.note, km: w.km, dplus: w.dplus, min: w.min, seances: w.seances.map(x => ({ jour: x.date, type: x.type, km: x.distance, dplus: x.dplus, min: x.duree })) })) }; } catch (e) { return null; } })() : null, garmin: window.TCP ? window.TCP.garminResume(garmin) : null };
   const getState = React.useCallback(() => stateRef.current, []);
+
+  // Plan envoyé à Home Assistant pour le bilan du matin. Seulement si les données
+  // viennent du compte en ligne : un appareil resté en local pourrait être périmé.
+  useEffect(() => {
+    if (!loaded || !window.TCP || !window.TCP.haConnected()) return;
+    if (!window.STORAGE_MODE || window.STORAGE_MODE() !== "firebase") return;
+    if (!goal && sessions.length === 0) return; // lecture ratée ou compte vide
+    const t = setTimeout(() => {
+      const detail = s => {
+        if (s.type === "renfo" && RENFO[s.renfoId]) return RENFO[s.renfoId].titre;
+        if (s.type !== "hometrainer" || !s.generated) return null;
+        const h = HT_SEANCES[s.phase] || HT_SEANCES.base;
+        return `${h.titre} : ${h.echauffement}, ${h.series} ${h.effort}, récup ${h.recup}, ${h.retour}`;
+      };
+      window.TCP.publishPlan(window.TCP.planResume(stateRef.current, detail)).catch(e => console.warn("Plan non envoyé :", e.message));
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [loaded, goal, sessions, profile]);
   const setSessionsForCoach = React.useCallback((fn) => {
     setSessions(prev => { const next = fn(prev); stateRef.current = { ...stateRef.current, sessions: next }; return next; });
   }, []);
