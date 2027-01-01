@@ -917,12 +917,48 @@
     };
   }
 
+  // ---- Plan publié dans Home Assistant (lu chaque matin par le bilan santé) ----
+  const PLAN_SENSOR = "sensor.trail_coach_plan";
+
+  /** Objectif + séances de J-7 à J+28, en version compacte. `detail(s)` renvoie le déroulé d'une séance. */
+  function planResume(etat, detail) {
+    const auj = toISO(Date.now()), debut = addDaysISO(auj, -7), fin = addDaysISO(auj, 28);
+    const g = etat.goal;
+    const seances = (etat.sessions || [])
+      .filter(s => { const d = s.date || s.weekStart; return d && d >= (s.date ? debut : mondayISO(debut)) && d <= fin; })
+      .sort((a, b) => (a.date || a.weekStart).localeCompare(b.date || b.weekStart) || (a.order || 0) - (b.order || 0))
+      .map(s => {
+        const o = { jour: s.date || null, semaine: s.weekStart || mondayISO(s.date), type: s.type, km: s.distance, dplus: s.dplus, min: s.duree, phase: s.phase, fait: !!s.done, detail: (detail && detail(s)) || null, notes: s.notes ? String(s.notes).slice(0, 200) : null };
+        if (s.done && s.actual) o.realise = { km: s.actual.distance, dplus: s.actual.dplus, min: s.actual.duree };
+        Object.keys(o).forEach(k => { if (o[k] == null) delete o[k]; });
+        return o;
+      });
+    return {
+      objectif: g ? { mode: g.mode || "course", type: g.type, date: g.raceDate, km: g.distanceKm, dplus: g.dPlus, vma: g.vma } : null,
+      seances,
+      propositions: g ? null : (etat.propositions || null),
+    };
+  }
+
+  /** Écrit le plan dans Home Assistant. L'état du capteur est l'heure d'envoi. */
+  async function publishPlan(resume) {
+    const c = haConfig();
+    if (!c.url || !c.token) return false;
+    const r = await fetch(c.url.replace(/\/+$/, "") + "/api/states/" + PLAN_SENSOR, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + c.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ state: new Date().toISOString(), attributes: Object.assign({ friendly_name: "Trail Coach – plan", icon: "mdi:run" }, resume) }),
+    });
+    if (!r.ok) throw new Error("Envoi du plan refusé (" + r.status + ").");
+    return true;
+  }
+
   window.TCP = {
     toISO, addDaysISO, mondayISO, decodeFit, parseActivityFile, parseFitFile, parseGpxText, parseTcxText,
     buildActivity, guessType, getLocal, setLocal,
     stravaAuthorizeUrl, stravaHandleRedirect, stravaRecent, stravaWithLaps, stravaRedirectUri, stravaSyncNew, stravaConnected,
     stravaBackfill, decodePolyline, encodePolyline, records, RECORD_DIST,
-    haConfig, haConnected, garminFetch, garminCache, garminResume, STATUT_FR, VFC_FR,
+    haConfig, haConnected, garminFetch, garminCache, garminResume, planResume, publishPlan, STATUT_FR, VFC_FR,
     isDuplicate, findDuplicates, activityToSession, linkPlanned, unlinkSession, sessionLoad, loadSeries, formState, recentUltra, weeklyStats, estimateVma, analyse, kmEffort,
   };
 })();
