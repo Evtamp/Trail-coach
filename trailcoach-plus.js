@@ -944,12 +944,14 @@
   async function publishPlan(resume) {
     const c = haConfig();
     if (!c.url || !c.token) return false;
-    const r = await fetch(c.url.replace(/\/+$/, "") + "/api/states/" + PLAN_SENSOR, {
+    let r;
+    try { r = await fetch(c.url.replace(/\/+$/, "") + "/api/states/" + PLAN_SENSOR, {
       method: "POST",
       headers: { Authorization: "Bearer " + c.token, "Content-Type": "application/json" },
       body: JSON.stringify({ state: new Date().toISOString(), attributes: Object.assign({ friendly_name: "Trail Coach – plan", icon: "mdi:run" }, resume) }),
-    });
-    if (!r.ok) throw new Error("Envoi du plan refusé (" + r.status + ").");
+    }); } catch (e) { throw new Error("Home Assistant injoignable (adresse, connexion ou réglage CORS)."); }
+    if (r.status === 401) throw new Error("jeton Home Assistant refusé ou sans droits administrateur.");
+    if (!r.ok) throw new Error("erreur Home Assistant " + r.status + ".");
     return true;
   }
 

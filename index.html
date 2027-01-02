@@ -5327,7 +5327,7 @@ function VolumeExplain({ goal, sessions }) {
 }
 
 // À changer à chaque mise en ligne, pour vérifier que le téléphone a bien la dernière version
-const APP_VERSION = "30 · 1 janv. · plan partagé pour le bilan du matin";
+const APP_VERSION = "31 · 2 janv. · envoi du plan visible";
 
 /** Connexion Google : tes données sous ton compte, inaccessibles aux autres. */
 function GoogleAccount() {
@@ -7299,7 +7299,7 @@ function GarminCard({ garmin }) {
 }
 
 /** Réglage de la connexion Home Assistant (URL + jeton, stockés sur l'appareil). */
-function GarminSetupCard({ onRefresh, state }) {
+function GarminSetupCard({ onRefresh, state, planEnvoi, onEnvoyerPlan }) {
   const cfg = window.TCP ? window.TCP.haConfig() : {};
   const [url, setUrl] = useState(cfg.url || "");
   const [token, setToken] = useState(cfg.token || "");
@@ -7340,6 +7340,14 @@ function GarminSetupCard({ onRefresh, state }) {
         </div>
       )}
       {msg && <p className="text-xs" style={{ color: "var(--green)" }}>{msg}</p>}
+      {cfg.url && (
+        <div className="space-y-2">
+          <button onClick={onEnvoyerPlan} disabled={!!(planEnvoi && planEnvoi.busy)} className="w-full rounded-lg py-2 text-sm font-medium disabled:opacity-50" style={{ background: "var(--surface2)", color: "var(--text)" }}>Envoyer mon plan pour le bilan du matin</button>
+          {planEnvoi && <p className="text-xs" style={{ color: planEnvoi.error ? "var(--accent2)" : "var(--green)" }}>
+            {planEnvoi.busy ? "Envoi du plan…" : planEnvoi.error ? `Plan non envoyé : ${planEnvoi.error}` : `Plan envoyé à ${new Date(planEnvoi.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} (${planEnvoi.n} séances).`}
+          </p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -8099,19 +8107,30 @@ function App() {
 
   // Plan envoyé à Home Assistant pour le bilan du matin. Seulement si les données
   // viennent du compte en ligne : un appareil resté en local pourrait être périmé.
+  const [planEnvoi, setPlanEnvoi] = useState(null);
+  const envoyerPlan = React.useCallback(async () => {
+    const st = stateRef.current;
+    let erreur = null;
+    if (!window.TCP || !window.TCP.haConnected()) erreur = "Home Assistant n'est pas configuré sur cet appareil.";
+    else if (!window.STORAGE_MODE || window.STORAGE_MODE() !== "firebase") erreur = "connecte-toi à ton compte Google dans Réglages (" + ((window.STORAGE_REASON && window.STORAGE_REASON()) || "appareil en mode local") + ").";
+    else if (!st.goal && !(st.sessions || []).length) erreur = "aucun objectif ni séance à envoyer.";
+    if (erreur) { setPlanEnvoi({ error: erreur }); return; }
+    const detail = s => {
+      if (s.type === "renfo" && RENFO[s.renfoId]) return RENFO[s.renfoId].titre;
+      if (s.type !== "hometrainer" || !s.generated) return null;
+      const h = HT_SEANCES[s.phase] || HT_SEANCES.base;
+      return `${h.titre} : ${h.echauffement}, ${h.series} ${h.effort}, récup ${h.recup}, ${h.retour}`;
+    };
+    setPlanEnvoi({ busy: true });
+    try {
+      const r = window.TCP.planResume(st, detail);
+      await window.TCP.publishPlan(r);
+      setPlanEnvoi({ at: Date.now(), n: r.seances.length });
+    } catch (e) { setPlanEnvoi({ error: e.message }); }
+  }, []);
   useEffect(() => {
     if (!loaded || !window.TCP || !window.TCP.haConnected()) return;
-    if (!window.STORAGE_MODE || window.STORAGE_MODE() !== "firebase") return;
-    if (!goal && sessions.length === 0) return; // lecture ratée ou compte vide
-    const t = setTimeout(() => {
-      const detail = s => {
-        if (s.type === "renfo" && RENFO[s.renfoId]) return RENFO[s.renfoId].titre;
-        if (s.type !== "hometrainer" || !s.generated) return null;
-        const h = HT_SEANCES[s.phase] || HT_SEANCES.base;
-        return `${h.titre} : ${h.echauffement}, ${h.series} ${h.effort}, récup ${h.recup}, ${h.retour}`;
-      };
-      window.TCP.publishPlan(window.TCP.planResume(stateRef.current, detail)).catch(e => console.warn("Plan non envoyé :", e.message));
-    }, 4000);
+    const t = setTimeout(envoyerPlan, 4000);
     return () => clearTimeout(t);
   }, [loaded, goal, sessions, profile]);
   const setSessionsForCoach = React.useCallback((fn) => {
@@ -8267,7 +8286,7 @@ function App() {
               <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-4 lg:items-start">
                 <StravaCard sessions={sessions} onAddMany={addMany} onPatch={patchDetails} flash={stravaFlash} />
                 <FileImportCard sessions={sessions} onAddMany={addMany} />
-                <GarminSetupCard onRefresh={refreshGarmin} state={garminState} />
+                <GarminSetupCard onRefresh={refreshGarmin} state={garminState} planEnvoi={planEnvoi} onEnvoyerPlan={envoyerPlan} />
                 <SessionForm onAdd={addSession} products={products} />
                 <ProfileCard profile={profile} onChange={setProfile} />
 
