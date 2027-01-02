@@ -937,6 +937,7 @@
       objectif: g ? { mode: g.mode || "course", type: g.type, date: g.raceDate, km: g.distanceKm, dplus: g.dPlus, vma: g.vma } : null,
       seances,
       propositions: g ? null : (etat.propositions || null),
+      demandesTraitees: ((etat.profile && etat.profile.demandes) || []).slice(-10),
     };
   }
 
@@ -955,12 +956,39 @@
     return true;
   }
 
+  // ---- Décalages demandés à Claude (écrits dans un champ texte Home Assistant) ----
+  // Format : [{"i":"identifiant unique","t":"type","de":"AAAA-MM-JJ","a":"AAAA-MM-JJ"}]
+  const DEMANDES = "input_text.trail_coach_demandes";
+  const estJour = d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(new Date(d + "T12:00:00"));
+
+  async function lireDemandes() {
+    let l;
+    try { l = JSON.parse((await haGet("/api/states/" + DEMANDES)).state); } catch (e) { return []; }
+    return Array.isArray(l) ? l.filter(d => d && typeof d.i === "string" && typeof d.t === "string" && estJour(d.de) && estJour(d.a)) : [];
+  }
+
+  /** Applique les demandes pas encore traitées. Une séance faite, ou déjà déplacée à la main, n'est pas touchée. */
+  function appliquerDemandes(sessions, demandes, traitees) {
+    const faites = (traitees || []).slice(), deplacees = [];
+    let liste = sessions;
+    demandes.forEach(d => {
+      if (faites.some(f => f.i === d.i)) return;
+      const s = liste.find(x => !x.done && x.type === d.t && x.date === d.de);
+      if (s) {
+        liste = liste.map(x => x === s ? Object.assign({}, x, { date: d.a, weekStart: mondayISO(d.a), noAutoLink: undefined }) : x);
+        deplacees.push(d);
+      }
+      faites.push({ i: d.i, ok: !!s });
+    });
+    return { sessions: liste, traitees: faites.slice(-30), deplacees, nouveau: faites.length > (traitees || []).length };
+  }
+
   window.TCP = {
     toISO, addDaysISO, mondayISO, decodeFit, parseActivityFile, parseFitFile, parseGpxText, parseTcxText,
     buildActivity, guessType, getLocal, setLocal,
     stravaAuthorizeUrl, stravaHandleRedirect, stravaRecent, stravaWithLaps, stravaRedirectUri, stravaSyncNew, stravaConnected,
     stravaBackfill, decodePolyline, encodePolyline, records, RECORD_DIST,
-    haConfig, haConnected, garminFetch, garminCache, garminResume, planResume, publishPlan, STATUT_FR, VFC_FR,
+    haConfig, haConnected, garminFetch, garminCache, garminResume, planResume, publishPlan, lireDemandes, appliquerDemandes, STATUT_FR, VFC_FR,
     isDuplicate, findDuplicates, activityToSession, linkPlanned, unlinkSession, sessionLoad, loadSeries, formState, recentUltra, weeklyStats, estimateVma, analyse, kmEffort,
   };
 })();

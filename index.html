@@ -5327,7 +5327,7 @@ function VolumeExplain({ goal, sessions }) {
 }
 
 // À changer à chaque mise en ligne, pour vérifier que le téléphone a bien la dernière version
-const APP_VERSION = "31 · 2 janv. · envoi du plan visible";
+const APP_VERSION = "32 · 2 janv. · décalages demandés à Claude";
 
 /** Connexion Google : tes données sous ton compte, inaccessibles aux autres. */
 function GoogleAccount() {
@@ -8133,6 +8133,33 @@ function App() {
     const t = setTimeout(envoyerPlan, 4000);
     return () => clearTimeout(t);
   }, [loaded, goal, sessions, profile]);
+
+  // Décalages demandés à Claude dans le chat : appliqués à l'ouverture et au retour
+  // dans l'appli, une seule fois chacun (identifiants gardés dans le profil synchronisé).
+  const [demandesMsg, setDemandesMsg] = useState("");
+  useEffect(() => {
+    if (!loaded || !window.TCP || !window.TCP.haConnected()) return;
+    if (!window.STORAGE_MODE || window.STORAGE_MODE() !== "firebase") return;
+    const verifier = async () => {
+      if (document.visibilityState !== "visible") return;
+      const demandes = await window.TCP.lireDemandes();
+      const st = stateRef.current;
+      if (!demandes.length || !(st.sessions || []).length) return;
+      const r = window.TCP.appliquerDemandes(st.sessions, demandes, (st.profile || {}).demandes);
+      if (!r.nouveau) return;
+      if (r.deplacees.length) {
+        setSessions(prev => window.TCP.appliquerDemandes(prev, r.deplacees, []).sessions);
+        const jour = d => new Date(d + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+        setDemandesMsg(r.deplacees.map(d => `${(TYPES[d.t] || {}).label || d.t} déplacée au ${jour(d.a)}`).join(" · "));
+      }
+      setProfile(p => ({ ...p, demandes: r.traitees }));
+    };
+    // Petit délai : laisse d'abord arriver les modifications d'un autre appareil
+    let t = setTimeout(verifier, 1500);
+    const relance = () => { clearTimeout(t); t = setTimeout(verifier, 1500); };
+    document.addEventListener("visibilitychange", relance);
+    return () => { clearTimeout(t); document.removeEventListener("visibilitychange", relance); };
+  }, [loaded]);
   const setSessionsForCoach = React.useCallback((fn) => {
     setSessions(prev => { const next = fn(prev); stateRef.current = { ...stateRef.current, sessions: next }; return next; });
   }, []);
@@ -8159,6 +8186,12 @@ function App() {
 
       <div className="max-w-md lg:max-w-5xl mx-auto px-4 py-5 space-y-5" style={{ paddingBottom: "calc(6rem + env(safe-area-inset-bottom))" }}>
         <TopBar goal={goal} daysLeft={daysLeft} syncState={syncState} onSync={() => { syncStrava(); refreshGarmin(); }} onGoal={() => setTab("objectif")} theme={theme} onTheme={setTheme} />
+        {demandesMsg && (
+          <div className="rounded-lg px-3 py-2 text-sm flex items-center justify-between gap-3" style={{ background: "var(--surface2)", color: "var(--text)" }}>
+            <span>✓ {demandesMsg}</span>
+            <button onClick={() => setDemandesMsg("")} aria-label="Fermer" style={{ color: "var(--muted2)" }}>✕</button>
+          </div>
+        )}
 
         <>
             {tab === "objectif" && (
